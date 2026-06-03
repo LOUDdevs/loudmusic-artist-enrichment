@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Artist Enrichment Dashboard</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 1rem 1.5rem; }
+    h1 { font-size: 1.25rem; margin-bottom: 1rem; }
+    h2 { font-size: 1rem; margin: 1.25rem 0 0.5rem; color: #444; }
+    section { margin-bottom: 1.5rem; padding: 1rem; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; }
+    input[type="text"], input[type="number"], select { width: 100%; max-width: 12rem; padding: 0.5rem; margin: 0.25rem 0; }
+    .search-opt { margin: 0.5rem 0; }
+    .search-opt label { display: block; margin-bottom: 0.2rem; font-weight: 500; }
+    button { padding: 0.5rem 1rem; margin-right: 0.5rem; margin-top: 0.25rem; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    label { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0; cursor: pointer; }
+    .result { margin-top: 1rem; padding: 1rem; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+    .result img { max-width: 80px; max-height: 80px; border-radius: 4px; margin-right: 0.75rem; vertical-align: top; }
+    .result h3 { margin: 0 0 0.5rem; }
+    .sources { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+    .sources span { padding: 0.2rem 0.5rem; border-radius: 4px; background: #e0e0e0; font-size: 0.85rem; }
+    .sources span.ok { background: #c8e6c9; }
+    .error-msg { color: #c62828; margin: 0.5rem 0; }
+    .crm-msg { color: #2e7d32; font-size: 0.9rem; margin: 0.5rem 0; }
+    pre { overflow: auto; font-size: 0.8rem; padding: 0.75rem; background: #f5f5f5; border-radius: 4px; margin: 0.5rem 0; }
+    details { margin-top: 0.5rem; }
+    .status-line { font-size: 0.9rem; color: #555; margin: 0.5rem 0; }
+    .dest-list { list-style: none; padding: 0; margin: 0.25rem 0; }
+    .dest-list li { padding: 0.25rem 0; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Artist Enrichment Dashboard</h1>
+
+  <section>
+    <h2>Manual search</h2>
+    <input type="text" id="spotifyInput" placeholder="Spotify artist URL or ID (e.g. https://open.spotify.com/artist/...)" />
+    <label><input type="checkbox" id="saveToDb" /> Save to database (and push to CRMs)</label>
+    <div><button id="enrichBtn">Enrich</button></div>
+    <div id="enrichStatus" class="status-line"></div>
+    <div id="enrichResult" class="result" style="display: none;"></div>
+  </section>
+
+  <section>
+    <h2>Daily job</h2>
+    <p class="status-line">Control who is fetched from Chartmetric ANR.</p>
+    <details open>
+      <summary>Search options</summary>
+      <div class="search-opt">
+        <label for="dailyJobLimit">Limit (max artists to fetch)</label>
+        <input type="number" id="dailyJobLimit" min="1" max="500" placeholder="e.g. 50" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobCountry">Country (code2)</label>
+        <input type="text" id="dailyJobCountry" placeholder="e.g. US" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobRecentRelease">Recent release within (days, optional)</label>
+        <input type="number" id="dailyJobRecentRelease" min="0" placeholder="optional" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobLatestRelease">Latest release within (days, optional)</label>
+        <input type="number" id="dailyJobLatestRelease" min="0" placeholder="optional" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobMaxFollowers">Max Spotify followers (optional)</label>
+        <input type="number" id="dailyJobMaxFollowers" min="0" placeholder="optional" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobSortBy">Sort by</label>
+        <select id="dailyJobSortBy">
+          <option value="spotify_popularity">Spotify popularity</option>
+          <option value="spotify_followers">Spotify followers</option>
+          <option value="spotify_monthly_listeners" selected>Spotify monthly listeners</option>
+          <option value="twitter_followers">Twitter followers</option>
+          <option value="instagram_followers">Instagram followers</option>
+          <option value="wiki_views">Wiki views</option>
+          <option value="soundcloud_followers">SoundCloud followers</option>
+          <option value="tiktok_followers">TikTok followers</option>
+          <option value="youtube_channel_views">YouTube channel views</option>
+        </select>
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobSortOrder">Sort order</label>
+        <select id="dailyJobSortOrder">
+          <option value="desc" selected>Descending</option>
+          <option value="asc">Ascending</option>
+        </select>
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobOffset">Offset (skip first N artists, optional)</label>
+        <input type="number" id="dailyJobOffset" min="0" placeholder="0" />
+      </div>
+      <div class="search-opt">
+        <label for="dailyJobTagIds">Genre / Chartmetric parent tag ID (optional)</label>
+        <input type="number" id="dailyJobTagIds" min="0" placeholder="optional" />
+      </div>
+      <div class="search-opt">
+        <label><input type="checkbox" id="dailyJobUseListFilter" /> Use list/filter (min/max for sort metric)</label>
+        <p class="hint">Uses Chartmetric list/filter API so you can set min/max on the sort field (e.g. monthly listeners, Instagram followers). Limit capped at 100.</p>
+      </div>
+      <div class="search-opt" id="dailyJobFilterMinMaxRow">
+        <label for="dailyJobFilterMin">Min (optional)</label>
+        <input type="number" id="dailyJobFilterMin" min="0" placeholder="e.g. 1000" />
+        <label for="dailyJobFilterMax">Max (optional)</label>
+        <input type="number" id="dailyJobFilterMax" min="0" placeholder="e.g. 500000" />
+      </div>
+      <button type="button" id="loadDailyDefaultsBtn">Load server defaults</button>
+      <button type="button" id="saveDailyDefaultsBtn">Save as cron defaults</button>
+    </details>
+    <label><input type="checkbox" id="dryRun" /> Dry run (no DB write, no CRM push)</label>
+    <div><button id="runDailyBtn">Run daily job now</button></div>
+    <div id="dailyStatus" class="status-line"></div>
+    <pre id="dailyRunErrors" class="status-line" style="display: none; white-space: pre-wrap; font-size: 0.85em; margin-top: 0.5em;"></pre>
+    <div id="dailyRunArtistsContainer" style="display: none; margin-top: 1rem; overflow-x: auto;">
+      <h4>Artists (dry run)</h4>
+      <table id="dailyRunArtistsTable" border="1" cellpadding="6" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Instagram</th>
+            <th>Email</th>
+            <th>Last song</th>
+            <th>Amount of plays</th>
+          </tr>
+        </thead>
+        <tbody id="dailyRunArtistsBody"></tbody>
+      </table>
+    </div>
+    <div id="lastRun" class="status-line" style="display: none;"></div>
+  </section>
+
+  <section>
+    <h2>CRM destinations</h2>
+    <div id="crmDestList">Loading…</div>
+  </section>
+
+  <section>
+    <h2>ReachInbox sync</h2>
+    <p class="status-line">Criteria for which artists to sync from Supabase to ReachInbox. Saved config is used by the sync job.</p>
+    <div class="search-opt">
+      <label for="reachinboxCampaignId">Campaign ID</label>
+      <input type="number" id="reachinboxCampaignId" min="0" placeholder="e.g. 8385" />
+    </div>
+    <div class="search-opt">
+      <label for="reachinboxMaxFollowers">Max Spotify followers (optional)</label>
+      <input type="number" id="reachinboxMaxFollowers" min="0" placeholder="optional" />
+    </div>
+    <div class="search-opt">
+      <label for="reachinboxCareerStages">Career stages (comma-separated, optional)</label>
+      <input type="text" id="reachinboxCareerStages" placeholder="e.g. emerging, undiscovered" />
+    </div>
+    <div class="search-opt">
+      <label for="reachinboxCountry">Country (optional)</label>
+      <input type="text" id="reachinboxCountry" placeholder="e.g. US" />
+    </div>
+    <label><input type="checkbox" id="reachinboxRequireEmail" /> Only artists with email</label>
+    <div style="margin-top: 0.5rem;">
+      <button type="button" id="reachinboxLoadBtn">Load</button>
+      <button type="button" id="reachinboxSaveBtn">Save</button>
+    </div>
+    <div id="reachinboxStatus" class="status-line"></div>
+  </section>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token');
+      if (!token) {
+        document.body.innerHTML = '<p>Missing token. Open this page with ?token=YOUR_CRON_SECRET</p>';
+        return;
+      }
+
+      const base = window.location.origin + window.location.pathname;
+
+      function apiUrl(path, extra) {
+        const u = new URL(path, base);
+        u.searchParams.set('token', token);
+        if (extra) Object.keys(extra).forEach(k => u.searchParams.set(k, extra[k]));
+        return u.toString();
+      }
+
+      // CRM destinations
+      fetch(apiUrl('/api/crm-destinations'))
+        .then(r => r.ok ? r.json() : { destinations: [] })
+        .then(data => {
+          const list = document.getElementById('crmDestList');
+          const dests = data.destinations || [];
+          if (dests.length === 0) {
+            list.innerHTML = 'No CRM destinations configured; set CRM_DESTINATIONS or CRM_DESTINATIONS_FILE.';
+            return;
+          }
+          list.innerHTML = '<ul class="dest-list">' + dests.map(d =>
+            '<li>' + (d.method || 'POST') + ' ' + (d.url || '') + (d.enabled === false ? ' (disabled)' : '') + '</li>'
+          ).join('') + '</ul>';
+        })
+        .catch(() => { document.getElementById('crmDestList').textContent = 'Failed to load destinations.'; });
+
+      // Last run status
+      fetch(apiUrl('/internal/status'))
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          const el = document.getElementById('lastRun');
+          if (!data || !data.last_run_id) return;
+          el.style.display = 'block';
+          el.textContent = 'Last run: ' + (data.last_run_at || '') + ' — fetched ' + (data.fetched ?? '') + ', enriched ' + (data.enriched ?? '') + ', upserted ' + (data.upserted ?? '') + ', failed ' + (data.failed ?? '') + (data.last_error ? ' — ' + data.last_error : '');
+        })
+        .catch(() => {});
+
+      // Load daily job defaults (prefill on load)
+      function applyDailyDefaults(data) {
+        document.getElementById('dailyJobLimit').value = data.limit != null ? data.limit : '';
+        document.getElementById('dailyJobCountry').value = data.country || '';
+        document.getElementById('dailyJobRecentRelease').value = data.recentReleaseWithin != null ? data.recentReleaseWithin : '';
+        document.getElementById('dailyJobLatestRelease').value = data.latestReleaseWithin != null ? data.latestReleaseWithin : '';
+        document.getElementById('dailyJobMaxFollowers').value = data.maxSpotifyFollowers != null ? data.maxSpotifyFollowers : '';
+        if (data.sortBy) {
+          const sortByEl = document.getElementById('dailyJobSortBy');
+          if (sortByEl.querySelector('option[value="' + data.sortBy + '"]')) sortByEl.value = data.sortBy;
+        }
+        document.getElementById('dailyJobSortOrder').value = data.sortOrderDesc === false ? 'asc' : 'desc';
+        document.getElementById('dailyJobOffset').value = data.offset != null ? data.offset : '';
+        document.getElementById('dailyJobTagIds').value = data.tagIds != null ? data.tagIds : '';
+        document.getElementById('dailyJobUseListFilter').checked = Boolean(data.useListFilter);
+        document.getElementById('dailyJobFilterMin').value = data.filterMin != null ? data.filterMin : '';
+        document.getElementById('dailyJobFilterMax').value = data.filterMax != null ? data.filterMax : '';
+      }
+      fetch(apiUrl('/api/daily-job-defaults'))
+        .then(r => r.ok ? r.json() : null)
+        .then(data => { if (data) applyDailyDefaults(data); })
+        .catch(() => {});
+
+      document.getElementById('loadDailyDefaultsBtn').addEventListener('click', async () => {
+        const status = document.getElementById('dailyStatus');
+        status.textContent = 'Loading…';
+        try {
+          const res = await fetch(apiUrl('/api/daily-job-defaults'));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || res.statusText);
+            return;
+          }
+          applyDailyDefaults(data);
+          status.textContent = 'Defaults loaded.';
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        }
+      });
+
+      document.getElementById('saveDailyDefaultsBtn').addEventListener('click', async () => {
+        const status = document.getElementById('dailyStatus');
+        status.textContent = 'Saving…';
+        const limitVal = document.getElementById('dailyJobLimit').value.trim();
+        const countryVal = document.getElementById('dailyJobCountry').value.trim();
+        const recentVal = document.getElementById('dailyJobRecentRelease').value.trim();
+        const latestVal = document.getElementById('dailyJobLatestRelease').value.trim();
+        const followersVal = document.getElementById('dailyJobMaxFollowers').value.trim();
+        const sortByVal = document.getElementById('dailyJobSortBy').value;
+        const sortOrderVal = document.getElementById('dailyJobSortOrder').value;
+        const offsetVal = document.getElementById('dailyJobOffset').value.trim();
+        const tagIdsVal = document.getElementById('dailyJobTagIds').value.trim();
+        const useListFilterVal = document.getElementById('dailyJobUseListFilter').checked;
+        const filterMinVal = document.getElementById('dailyJobFilterMin').value.trim();
+        const filterMaxVal = document.getElementById('dailyJobFilterMax').value.trim();
+        const payload = {
+          limit: limitVal && !Number.isNaN(parseInt(limitVal, 10)) ? parseInt(limitVal, 10) : undefined,
+          country: countryVal || undefined,
+          recentReleaseWithin: recentVal === '' ? null : (recentVal && !Number.isNaN(parseInt(recentVal, 10)) ? parseInt(recentVal, 10) : undefined),
+          latestReleaseWithin: latestVal === '' ? null : (latestVal && !Number.isNaN(parseInt(latestVal, 10)) ? parseInt(latestVal, 10) : undefined),
+          maxSpotifyFollowers: followersVal === '' ? null : (followersVal && !Number.isNaN(parseInt(followersVal, 10)) ? parseInt(followersVal, 10) : undefined),
+          sortBy: sortByVal || undefined,
+          sortOrderDesc: sortOrderVal === 'desc',
+          offset: offsetVal === '' ? 0 : (parseInt(offsetVal, 10) >= 0 ? parseInt(offsetVal, 10) : 0),
+          tagIds: tagIdsVal === '' ? null : (tagIdsVal && !Number.isNaN(parseInt(tagIdsVal, 10)) && parseInt(tagIdsVal, 10) >= 0 ? parseInt(tagIdsVal, 10) : null),
+          useListFilter: useListFilterVal,
+          filterMin: filterMinVal === '' ? null : (filterMinVal && !Number.isNaN(parseInt(filterMinVal, 10)) && parseInt(filterMinVal, 10) >= 0 ? parseInt(filterMinVal, 10) : null),
+          filterMax: filterMaxVal === '' ? null : (filterMaxVal && !Number.isNaN(parseInt(filterMaxVal, 10)) && parseInt(filterMaxVal, 10) >= 0 ? parseInt(filterMaxVal, 10) : null)
+        };
+        try {
+          const res = await fetch(apiUrl('/api/daily-job-defaults'), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || res.statusText);
+            return;
+          }
+          applyDailyDefaults(data);
+          status.textContent = 'Saved as cron defaults.';
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        }
+      });
+
+      // Enrich
+      document.getElementById('enrichBtn').addEventListener('click', async () => {
+        const input = document.getElementById('spotifyInput').value.trim();
+        const saveToDb = document.getElementById('saveToDb').checked;
+        const btn = document.getElementById('enrichBtn');
+        const status = document.getElementById('enrichStatus');
+        const resultEl = document.getElementById('enrichResult');
+        if (!input) {
+          status.textContent = 'Enter a Spotify URL or ID.';
+          return;
+        }
+        btn.disabled = true;
+        status.textContent = 'Loading…';
+        resultEl.style.display = 'none';
+        try {
+          const url = apiUrl('/api/enrich-artist', saveToDb ? { upsert: 'true' } : {});
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ spotify_url: input })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || res.statusText);
+            if (data.hint) status.textContent += ' ' + data.hint;
+            return;
+          }
+          status.textContent = '';
+          const a = data.artist || {};
+          const destCount = data.crm_destinations_count;
+          let html = '<h3>' + (a.name || 'Artist') + '</h3>';
+          if (a.image_url) html += '<img src="' + a.image_url + '" alt="" />';
+          html += '<p><strong>Spotify ID:</strong> ' + (a.spotify_id || '—') + ' <strong>Chartmetric ID:</strong> ' + (a.chartmetric_id || '—') + '</p>';
+          if (a.genres && a.genres.length) html += '<p><strong>Genres:</strong> ' + a.genres.join(', ') + '</p>';
+          if (a.followers != null) html += '<p><strong>Followers:</strong> ' + a.followers + '</p>';
+          if (a.popularity != null) html += '<p><strong>Popularity:</strong> ' + a.popularity + '</p>';
+          if (a.contact_data && Object.keys(a.contact_data).length) {
+            html += '<p><strong>Contact:</strong> ' + (a.contact_data.email || '') + ' ' + (a.contact_data.website || '') + (a.contact_data.bio ? ' — ' + a.contact_data.bio : '') + '</p>';
+          }
+          const sources = data.sources || {};
+          html += '<div class="sources">Sources: ';
+          ['chartmetric','spotify','soundcharts','socialScraper'].forEach(s => {
+            html += '<span class="' + (sources[s] ? 'ok' : '') + '">' + s + '</span>';
+          });
+          html += '</div>';
+          if (data.errors && data.errors.length) {
+            html += '<div class="error-msg">Errors: ' + data.errors.map(e => (e.source || '') + ': ' + (e.message || '')).join('; ') + '</div>';
+          }
+          const crmOk = data.crm_push && data.crm_push.pushed > 0 && data.crm_push.failed === 0;
+          const crmFailed = data.crm_push && data.crm_push.failed > 0;
+          const crmUnverified = data.crm_push && data.crm_push.verified === false;
+          if (data.upserted || crmOk || crmFailed || crmUnverified) {
+            let crmText = '';
+            if (data.upserted && crmOk && destCount) crmText = 'Saved to database and pushed to ' + data.crm_push.pushed + ' CRM destination(s).';
+            else if (data.upserted && crmFailed) crmText = 'Saved to database but CRM push failed (see errors below).';
+            else if (data.upserted) crmText = 'Saved to database.';
+            else if (crmOk && destCount) crmText = 'Pushed to ' + data.crm_push.pushed + ' CRM destination(s) (local database unavailable).';
+            else if (crmFailed) crmText = 'CRM push failed (see errors below).';
+            if (crmText) html += '<div class="crm-msg">' + crmText + '</div>';
+            if (crmUnverified) html += '<div class="error-msg">Supabase returned success but the row is not visible (RLS may be blocking SELECT). Fix: In Docker/Portainer set SUPABASE_SECRET_KEY or SUPABASE_SERVICE_KEY (the secret key from Supabase → Settings → API) instead of SUPABASE_ANON_KEY.</div>';
+          }
+          html += '<details><summary>Raw JSON</summary><pre>' + JSON.stringify(data, null, 2) + '</pre></details>';
+          resultEl.innerHTML = html;
+          resultEl.style.display = 'block';
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      // Run daily
+      document.getElementById('runDailyBtn').addEventListener('click', async () => {
+        const dryRun = document.getElementById('dryRun').checked;
+        const btn = document.getElementById('runDailyBtn');
+        const status = document.getElementById('dailyStatus');
+        btn.disabled = true;
+        status.textContent = 'Starting…';
+        const errEl = document.getElementById('dailyRunErrors');
+        if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+        const artistsContainer = document.getElementById('dailyRunArtistsContainer');
+        if (artistsContainer) artistsContainer.style.display = 'none';
+        try {
+          const q = {};
+          if (dryRun) q.dry_run = 'true';
+          const limitVal = document.getElementById('dailyJobLimit').value.trim();
+          if (limitVal && !Number.isNaN(parseInt(limitVal, 10))) q.limit = limitVal;
+          const countryVal = document.getElementById('dailyJobCountry').value.trim();
+          if (countryVal) q.country = countryVal;
+          const recentVal = document.getElementById('dailyJobRecentRelease').value.trim();
+          if (recentVal && !Number.isNaN(parseInt(recentVal, 10))) q.recent_release_within = recentVal;
+          const latestVal = document.getElementById('dailyJobLatestRelease').value.trim();
+          if (latestVal && !Number.isNaN(parseInt(latestVal, 10))) q.latest_release_within = latestVal;
+          const followersVal = document.getElementById('dailyJobMaxFollowers').value.trim();
+          if (followersVal && !Number.isNaN(parseInt(followersVal, 10))) q.max_spotify_followers = followersVal;
+          const sortByVal = document.getElementById('dailyJobSortBy').value;
+          if (sortByVal) q.sort_by = sortByVal;
+          q.sort_order_desc = document.getElementById('dailyJobSortOrder').value === 'desc' ? 'true' : 'false';
+          const offsetVal = document.getElementById('dailyJobOffset').value.trim();
+          if (offsetVal && !Number.isNaN(parseInt(offsetVal, 10)) && parseInt(offsetVal, 10) >= 0) q.offset = offsetVal;
+          const tagIdsVal = document.getElementById('dailyJobTagIds').value.trim();
+          if (tagIdsVal && !Number.isNaN(parseInt(tagIdsVal, 10)) && parseInt(tagIdsVal, 10) >= 0) q.tag_ids = tagIdsVal;
+          if (document.getElementById('dailyJobUseListFilter').checked) q.use_list_filter = 'true';
+          const filterMinVal = document.getElementById('dailyJobFilterMin').value.trim();
+          if (filterMinVal && !Number.isNaN(parseInt(filterMinVal, 10)) && parseInt(filterMinVal, 10) >= 0) q.filter_min = filterMinVal;
+          const filterMaxVal = document.getElementById('dailyJobFilterMax').value.trim();
+          if (filterMaxVal && !Number.isNaN(parseInt(filterMaxVal, 10)) && parseInt(filterMaxVal, 10) >= 0) q.filter_max = filterMaxVal;
+          const url = apiUrl('/internal/run-daily', q);
+          const res = await fetch(url, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || data.message || res.statusText);
+            return;
+          }
+          if (res.status === 200 && data.dryRun) {
+            const errSummary = (data.errors && data.errors.length) ? ' — ' + data.errors.length + ' error(s)' : '';
+            status.textContent = 'Dry run done: fetched ' + (data.fetched ?? 0) + ', enriched ' + (data.enriched ?? 0) + ', would upsert ' + (data.enriched ?? 0) + ', failed ' + (data.failed ?? 0) + errSummary;
+            if (data.errors && data.errors.length > 0) {
+              const errEl = document.getElementById('dailyRunErrors');
+              if (errEl) {
+                errEl.style.display = 'block';
+                errEl.textContent = data.errors.slice(0, 10).map(e => (e.artist_id ? e.artist_id + ': ' : '') + (e.message || '')).join('\n');
+                if (data.errors.length > 10) errEl.textContent += '\n… and ' + (data.errors.length - 10) + ' more';
+              }
+            } else {
+              const errEl = document.getElementById('dailyRunErrors');
+              if (errEl) errEl.style.display = 'none';
+            }
+            const list = data.artists || [];
+            const container = document.getElementById('dailyRunArtistsContainer');
+            const tbody = document.getElementById('dailyRunArtistsBody');
+            if (container && tbody) {
+              if (list.length > 0) {
+                tbody.innerHTML = list.map(function (a) {
+                  const instagram = (a.contact_data && a.contact_data.instagram_url) || (a.social_urls && a.social_urls.instagram) || (a.contact_data && a.contact_data.instagram_username) || '—';
+                  const email = (a.contact_data && a.contact_data.email) || '—';
+                  const lastSong = a.last_single_name || '—';
+                  const plays = a.followers != null ? Number(a.followers).toLocaleString() : '—';
+                  const name = a.name || '—';
+                  const instagramCell = typeof instagram === 'string' && instagram.startsWith('http') ? '<a href="' + instagram.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">' + instagram + '</a>' : instagram;
+                  return '<tr><td>' + (name.replace(/</g, '&lt;')) + '</td><td>' + instagramCell + '</td><td>' + (email.replace(/</g, '&lt;')) + '</td><td>' + (lastSong.replace(/</g, '&lt;')) + '</td><td>' + plays + '</td></tr>';
+                }).join('');
+                container.style.display = 'block';
+              } else {
+                container.style.display = 'none';
+              }
+            }
+            return;
+          }
+          status.textContent = 'Job started. Check server logs for completion and counts.';
+          setTimeout(() => {
+            fetch(apiUrl('/internal/status'))
+              .then(r => r.ok ? r.json() : null)
+              .then(data => {
+                const el = document.getElementById('lastRun');
+                if (!data || !data.last_run_id) return;
+                el.style.display = 'block';
+                el.textContent = 'Last run: ' + (data.last_run_at || '') + ' — fetched ' + (data.fetched ?? '') + ', enriched ' + (data.enriched ?? '') + ', upserted ' + (data.upserted ?? '') + ', failed ' + (data.failed ?? '') + (data.last_error ? ' — ' + data.last_error : '');
+              });
+          }, 2000);
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      // ReachInbox sync config
+      function applyReachinboxConfig(data) {
+        if (!data) return;
+        document.getElementById('reachinboxCampaignId').value = data.campaignId != null ? data.campaignId : '';
+        const c = data.criteria || {};
+        document.getElementById('reachinboxMaxFollowers').value = c.maxFollowers != null ? c.maxFollowers : '';
+        document.getElementById('reachinboxCareerStages').value = Array.isArray(c.careerStages) ? c.careerStages.join(', ') : '';
+        document.getElementById('reachinboxCountry').value = c.country || '';
+        document.getElementById('reachinboxRequireEmail').checked = Boolean(c.requireEmail);
+      }
+      fetch(apiUrl('/api/reachinbox-sync-config'))
+        .then(r => r.ok ? r.json() : null)
+        .then(data => { if (data) applyReachinboxConfig(data); })
+        .catch(() => {});
+
+      document.getElementById('reachinboxLoadBtn').addEventListener('click', async () => {
+        const status = document.getElementById('reachinboxStatus');
+        status.textContent = 'Loading…';
+        try {
+          const res = await fetch(apiUrl('/api/reachinbox-sync-config'));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || res.statusText);
+            return;
+          }
+          applyReachinboxConfig(data);
+          status.textContent = 'Loaded.';
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        }
+      });
+
+      document.getElementById('reachinboxSaveBtn').addEventListener('click', async () => {
+        const status = document.getElementById('reachinboxStatus');
+        status.textContent = 'Saving…';
+        const campaignIdVal = document.getElementById('reachinboxCampaignId').value.trim();
+        const maxFollowersVal = document.getElementById('reachinboxMaxFollowers').value.trim();
+        const careerStagesVal = document.getElementById('reachinboxCareerStages').value.trim();
+        const countryVal = document.getElementById('reachinboxCountry').value.trim();
+        const requireEmail = document.getElementById('reachinboxRequireEmail').checked;
+        const payload = {
+          campaignId: campaignIdVal === '' ? null : parseInt(campaignIdVal, 10),
+          criteria: {}
+        };
+        if (maxFollowersVal !== '' && !Number.isNaN(parseInt(maxFollowersVal, 10))) payload.criteria.maxFollowers = parseInt(maxFollowersVal, 10);
+        if (careerStagesVal) payload.criteria.careerStages = careerStagesVal.split(',').map(s => s.trim()).filter(Boolean);
+        if (countryVal) payload.criteria.country = countryVal;
+        payload.criteria.requireEmail = requireEmail;
+        try {
+          const res = await fetch(apiUrl('/api/reachinbox-sync-config'), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            status.textContent = 'Error: ' + (data.error || res.statusText);
+            return;
+          }
+          applyReachinboxConfig(data);
+          status.textContent = 'Saved.';
+        } catch (e) {
+          status.textContent = 'Request failed: ' + e.message;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
