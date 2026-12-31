@@ -1,6 +1,7 @@
 'use strict';
 
 const axios = require('axios');
+const { Pool } = require('pg');
 const { config } = require('../config');
 const { log } = require('../logger');
 
@@ -57,6 +58,31 @@ function buildSupabasePayload(normalized) {
   return row;
 }
 
+const pools = new Map();
+function poolFor(dest) {
+  if (!pools.has(dest.connectionString)) {
+    // Cloud SQL is reached over its public address with TLS; the instance only admits this host's address.
+    pools.set(dest.connectionString, new Pool({ connectionString: dest.connectionString, max: 3, connectionTimeoutMillis: TIMEOUT_MS, ssl: { rejectUnauthorized: false } }));
+  }
+  return pools.get(dest.connectionString);
+}
+
+/** Upsert one artist into Postgres on the same conflict key the REST path used. Returns whether the row reads back. */
+async function pushToPostgres(dest, normalized) {
+  const row = buildSupabasePayload(normalized);
+  const conflictKey = normalized.spotify_id ? 'spotify_id' : 'chartmetric_id';
+  const cols = Object.keys(row);
+  const vals = cols.map((c) => (row[c] !== null && typeof row[c] === 'object' && !Array.isArray(row[c]) ? JSON.stringify(row[c]) : row[c]));
+  const ph = cols.map((_, i) => `$${i + 1}`);
+  const set = cols.filter((c) => c !== conflictKey).map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
+  const q = `INSERT INTO public."${dest.table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${ph.join(', ')}) ON CONFLICT ("${conflictKey}") DO UPDATE SET ${set}`;
+  const pool = poolFor(dest);
+  await pool.query(q, vals);
+  const val = normalized.spotify_id || String(normalized.chartmetric_id || '');
+  const chk = await pool.query(`SELECT 1 FROM public."${dest.table}" WHERE "${conflictKey}" = $1`, [val]);
+  return chk.rowCount > 0;
+}
+
 /**
  * Push normalized artist payload to each configured CRM destination.
  * One failing destination does not block others; each attempt is logged.
@@ -74,6 +100,13 @@ async function pushArtist(normalized) {
 
   for (const dest of enabled) {
     try {
+      if (dest.pg) {
+        const ok = await pushToPostgres(dest, normalized);
+        result.pushed++;
+        result.verified = ok;
+        log('crm_push_ok', { url: dest.url, status: 'pg', artist_id: artistId, verified: ok });
+        continue;
+      }
       let data = normalized;
       let headers = { ...(dest.headers || { 'Content-Type': 'application/json' }) };
 

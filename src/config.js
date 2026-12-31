@@ -138,6 +138,12 @@ function loadCrmDestinationsWithSupabase() {
     process.env.SUPABASE_SECRET_KEY?.trim() ||
     process.env.SUPABASE_ANON_KEY?.trim();
   const supabaseTable = (process.env.SUPABASE_TABLE || 'artist').trim() || 'artist';
+  // GCP destination: upsert straight into the Cloud SQL copy of the artist table. Replaces the Supabase REST
+  // push, which cannot work once the Supabase project is gone. Enabled by GCP_ARTISTS_DATABASE_URL.
+  const gcpUrl = process.env.GCP_ARTISTS_DATABASE_URL?.trim();
+  if (gcpUrl) {
+    list.push({ url: 'gcp-cloudsql:' + supabaseTable, table: supabaseTable, connectionString: gcpUrl, enabled: true, pg: true });
+  }
   if (supabaseUrl && supabaseKey) {
     list.push({
       url: `${supabaseUrl}/rest/v1/${supabaseTable}`,
