@@ -61,8 +61,10 @@ function buildSupabasePayload(normalized) {
 const pools = new Map();
 function poolFor(dest) {
   if (!pools.has(dest.connectionString)) {
-    // Cloud SQL is reached over its public address with TLS; the instance only admits this host's address.
-    pools.set(dest.connectionString, new Pool({ connectionString: dest.connectionString, max: 3, connectionTimeoutMillis: TIMEOUT_MS, ssl: { rejectUnauthorized: false } }));
+    // Through the Cloud SQL Auth Proxy on the worker host the hop is plain TCP (the proxy encrypts to Cloud SQL), so
+    // sslmode=disable in the URL must turn TLS off; any other target is assumed to be a direct TLS connection.
+    const noTls = /[?&]sslmode=disable(&|$)/.test(dest.connectionString);
+    pools.set(dest.connectionString, new Pool({ connectionString: dest.connectionString, max: 3, connectionTimeoutMillis: TIMEOUT_MS, ssl: noTls ? false : { rejectUnauthorized: false } }));
   }
   return pools.get(dest.connectionString);
 }
@@ -72,7 +74,8 @@ async function pushToPostgres(dest, normalized) {
   const row = buildSupabasePayload(normalized);
   const conflictKey = normalized.spotify_id ? 'spotify_id' : 'chartmetric_id';
   const cols = Object.keys(row);
-  const vals = cols.map((c) => (row[c] !== null && typeof row[c] === 'object' && !Array.isArray(row[c]) ? JSON.stringify(row[c]) : row[c]));
+  // genres and full_data are jsonb; node-pg would send a JS array as a Postgres array literal, which jsonb rejects.
+  const vals = cols.map((c) => (row[c] !== null && typeof row[c] === 'object' ? JSON.stringify(row[c]) : row[c]));
   const ph = cols.map((_, i) => `$${i + 1}`);
   const set = cols.filter((c) => c !== conflictKey).map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
   const q = `INSERT INTO public."${dest.table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${ph.join(', ')}) ON CONFLICT ("${conflictKey}") DO UPDATE SET ${set}`;
